@@ -14,6 +14,10 @@ export function reduceApiDataList(
     const fd = isFdDomain(options.domain);
     let replays = 0;
     const seen = new Set<string>();
+    // FD: the latest time recorded so far, in recording order. A re-send carries the
+    // original's bytes, so its context.timestamp is the original's; it sorts by when it was
+    // recorded instead (no earlier than anything recorded before it).
+    let latestMs = Number.NEGATIVE_INFINITY;
 
     for (const vagueItem of data) {
         if (vagueItem.entryType === 'FORM') {
@@ -45,12 +49,20 @@ export function reduceApiDataList(
                 : options.keepRepeats
                   ? `${base}|${item.payloadId}`
                   : base;
+            let timestamp = item.timestamp;
+            if (fd) {
+                const ms = Date.parse(item.timestamp);
+                if (replay && Number.isFinite(latestMs) && !(ms >= latestMs)) {
+                    timestamp = new Date(latestMs).toISOString();
+                }
+                if (Number.isFinite(ms) && ms > latestMs) latestMs = ms;
+            }
             if (!map.has(key)) {
                 map.set(key, {
                     entryType: 'API',
                     action: item.action,
                     messageId: item.messageId,
-                    timestamp: item.timestamp,
+                    timestamp,
                     subStatus: checkPerfectAck(
                         item.response,
                         options.domain,
