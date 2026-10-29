@@ -1,12 +1,14 @@
 import { FormApiType, HistoryType } from '../../../types/cache-types';
 import { ApiHistory, ReducedApiData } from '../../../types/mapped-flow-types';
+import { isFdDomain } from '../../../fd/constants';
 
 // keepRepeats: keep every API call as its own entry instead of grouping calls
 // that share an action and message_id. GCR flows need it: a seller answers one
 // search with several on_search calls, each of which is its own step.
+// domain: selects the ACK rule: FD's differs from Beckn's (see checkPerfectAck).
 export function reduceApiDataList(
     data: HistoryType[],
-    options: { keepRepeats?: boolean } = {}
+    options: { keepRepeats?: boolean; domain?: string } = {}
 ): ApiHistory[] {
     const map = new Map<string, ApiHistory>();
 
@@ -36,7 +38,11 @@ export function reduceApiDataList(
                     action: item.action,
                     messageId: item.messageId,
                     timestamp: item.timestamp,
-                    subStatus: checkPerfectAck(item.response),
+                    subStatus: checkPerfectAck(
+                        item.response,
+                        options.domain,
+                        item.messageId
+                    ),
                     payloads: [
                         {
                             payloadId: item.payloadId,
@@ -56,7 +62,14 @@ export function reduceApiDataList(
     return Array.from(map.values());
 }
 
-export function checkPerfectAck(response: unknown): 'SUCCESS' | 'ERROR' {
+export function checkPerfectAck(
+    response: unknown,
+    domain?: string,
+    messageId?: string
+): 'SUCCESS' | 'ERROR' {
+    if (isFdDomain(domain)) {
+        return checkFdPerfectResponse(response, messageId);
+    }
     if (response && typeof response === 'object' && 'message' in response) {
         const typedResponse = response as {
             message?: { ack?: { status?: string } };
@@ -66,4 +79,32 @@ export function checkPerfectAck(response: unknown): 'SUCCESS' | 'ERROR' {
         }
     }
     return 'ERROR';
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+    typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/**
+ * FD (ONDC:FIS14:FD). The recorded `response` is the body the receiver answered with:
+ * - an ACK to an async request (fd-gate sends it with HTTP 202) is perfect only if it echoes
+ *   the request's `context` (same `message_id`). The HTTP status isn't in the history, so 202
+ *   and 200 are judged alike;
+ * - a SYNC answer is a business body `{context, fdEnvelope, message}` with no `error`: perfect;
+ * - a NACK, or any body with an `error`, is not.
+ */
+function checkFdPerfectResponse(
+    response: unknown,
+    messageId?: string
+): 'SUCCESS' | 'ERROR' {
+    if (!isRecord(response) || response.error !== undefined) return 'ERROR';
+    const context = response.context;
+    if (!isRecord(context)) return 'ERROR';
+    const message = response.message;
+    const ack = isRecord(message) && isRecord(message.ack) ? message.ack : null;
+    if (ack) {
+        if (ack.status !== 'ACK') return 'ERROR';
+        if (messageId && context.message_id !== messageId) return 'ERROR';
+        return 'SUCCESS';
+    }
+    return isRecord(message) ? 'SUCCESS' : 'ERROR';
 }

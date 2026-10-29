@@ -33,15 +33,18 @@ export class FlowMapBuilder {
     private readonly mappedFlow: FlowMap;
     private readonly cursor = { value: 0 };
     private readonly resolvers: Resolver[];
+    private readonly domain?: string;
 
     constructor(
         transactionData: TransactionCache,
         flow: Flow,
         flowStatus: MockStatusCode,
         mockSessionData: MockSessionCache,
-        extraFlowStatuses?: ReadonlyMap<string, MockStatusCode>
+        extraFlowStatuses?: ReadonlyMap<string, MockStatusCode>,
+        domain?: string
     ) {
         this.transactionData = transactionData;
+        this.domain = domain;
         this.subscriberType = transactionData.subscriberType;
         this.flowStatus = flowStatus;
         this.extraFlowStatuses = extraFlowStatuses;
@@ -70,6 +73,7 @@ export class FlowMapBuilder {
     build(): FlowMap {
         const apiList = reduceApiDataList(this.transactionData.apiList, {
             keepRepeats: isGcrFlow(this.transactionData.flowId),
+            domain: this.domain,
         }).sort(
             (a, b) =>
                 new Date(a.timestamp).getTime() -
