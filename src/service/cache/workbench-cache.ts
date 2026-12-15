@@ -601,6 +601,10 @@ const fdCache = (cache: ICacheService) => {
         );
     };
 
+    /** An FD session's engine fixtures (`FDGEN::fixtures::<sha256>`, written by ui-backend). */
+    const getFixtures = async (key: string): Promise<unknown | null> =>
+        (await cache.get(key, z.unknown())) ?? null;
+
     const getInbound = async (
         transactionId: string,
         subscriberUrl: string,
@@ -708,6 +712,7 @@ const fdCache = (cache: ICacheService) => {
 
     return {
         getEngineState,
+        getFixtures,
         setEngineState,
         getInbound,
         setInbound,
