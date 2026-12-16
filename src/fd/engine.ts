@@ -8,8 +8,9 @@
  * - the package is loaded lazily with `require('@ondc/fd-contract')`, on the first FD use, so
  *   a missing or unbuilt package fails that FD call with `FdEngineUnavailableError` and never
  *   affects startup or Beckn domains;
- * - `createEngine({spec, routes, identity, role, counterparty})`, one engine per
- *   (domain, version, role), cached; spec from `FD_SPEC`, routes from the config service or
+ * - `createEngine({spec, routes, identity, role, counterparty, fixtures})`, one engine per
+ *   (domain, version, role, fixtures), cached; an FD session's fixtures (its schemes, priced,
+ *   built from the declaration) are read from Redis under the session's `fdFixturesKey`; spec from `FD_SPEC`, routes from the config service or
  *   `FD_ROUTE_TABLE` (see fd-config.ts), identity from env, role from the session's `npType`;
  * - per transaction, `openFdTransaction` takes the transaction's lock, then loads the state
  *   from Redis DB 0 (`FD_ENGINE_STATE::<transactionId>::<subscriberUrl>`, 5 h) with
@@ -146,6 +147,8 @@ interface EngineConfig {
     role: FdRole;
     /** Registry signing-key lookup, to verify an issuer's quote signature (investor-app role). */
     keyLookup?: (subscriberId: string, uniqueKeyId: string) => Promise<string>;
+    /** The session's fixtures; the engine's defaults when absent. */
+    fixtures?: unknown;
 }
 
 interface FdEngine {
@@ -221,6 +224,14 @@ function loadContract(): FdContractModule {
 
 const routeIndexes = new Map<string, Promise<RouteIndex>>();
 const engines = new Map<string, Promise<FdEngine>>();
+/** Engines are per fixture set, so the cache is bounded: the oldest goes first. */
+const MAX_ENGINES = 64;
+
+/** A session's fixtures: the Redis key they were read from, and their value. */
+export interface FdSessionFixtures {
+    key: string;
+    value: unknown;
+}
 
 function routeIndexFor(domain: string, version: string): Promise<RouteIndex> {
     const key = `${domain}::${version}`;
@@ -239,9 +250,10 @@ function routeIndexFor(domain: string, version: string): Promise<RouteIndex> {
 function engineFor(
     domain: string,
     version: string,
-    role: FdRole
+    role: FdRole,
+    fixtures?: FdSessionFixtures
 ): Promise<FdEngine> {
-    const key = `${domain}::${version}::${role}`;
+    const key = `${domain}::${version}::${role}::${fixtures?.key ?? 'default'}`;
     let engine = engines.get(key);
     if (!engine) {
         engine = (async () => {
@@ -256,6 +268,7 @@ function engineFor(
                     identity: fdIdentity(role, domain, version),
                     role,
                     ...(keyLookup && { keyLookup }),
+                    ...(fixtures && { fixtures: fixtures.value }),
                 });
             } catch (e) {
                 // The engine fails closed (e.g. the issuer role without signing keys); keep
@@ -264,10 +277,19 @@ function engineFor(
                     `cannot create the FD engine for ${role} (${domain} ${version}): ${(e as Error).message}`
                 );
             }
-            logger.info('FD engine created', { domain, version, role });
+            logger.info('FD engine created', {
+                domain,
+                version,
+                role,
+                fixtures: fixtures?.key ?? 'default',
+            });
             return created;
         })();
         engine.catch(() => engines.delete(key));
+        if (engines.size >= MAX_ENGINES) {
+            const oldest = engines.keys().next().value;
+            if (oldest !== undefined) engines.delete(oldest);
+        }
         engines.set(key, engine);
     }
     return engine;
@@ -293,6 +315,8 @@ export interface FdTransactionKey {
     npType: 'BAP' | 'BPP';
     /** The NP under test, passed to every draft (the engine keeps it after first use). */
     counterparty?: FdCounterparty;
+    /** The session's `fdFixturesKey`: the Redis key of its engine fixtures. */
+    fixturesKey?: string;
 }
 
 export interface FdTransaction {
@@ -374,9 +398,14 @@ export async function openFdTransaction(
     key: FdTransactionKey
 ): Promise<FdTransaction> {
     const role = fdRoleForNpType(key.npType);
-    const engine = await engineFor(key.domain, key.version, role);
-    const mod = loadContract();
     const fdCache = workbenchCache.FdCacheService();
+    const engine = await engineFor(
+        key.domain,
+        key.version,
+        role,
+        await sessionFixtures(fdCache, key)
+    );
+    const mod = loadContract();
     const release = await lockFdState(workbenchCache, key);
     try {
         return await openLocked();
@@ -456,6 +485,26 @@ export async function openFdTransaction(
             release,
         };
     }
+}
+
+/**
+ * The session's fixtures, when it names some. Fixtures that are gone (expired with the session)
+ * fall back to the engine's defaults, with a warning: the flow still runs, on the default scheme.
+ */
+async function sessionFixtures(
+    fdCache: ReturnType<WorkbenchCacheServiceType['FdCacheService']>,
+    key: FdTransactionKey
+): Promise<FdSessionFixtures | undefined> {
+    if (!key.fixturesKey) return undefined;
+    const value = await fdCache.getFixtures(key.fixturesKey);
+    if (value === null || value === undefined) {
+        logger.warning(
+            'FD: the session names fixtures that are not in Redis; using the defaults',
+            { transactionId: key.transactionId, fixturesKey: key.fixturesKey }
+        );
+        return undefined;
+    }
+    return { key: key.fixturesKey, value };
 }
 
 /** Test hook: forget the loaded package, engines and route indexes. */

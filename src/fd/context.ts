@@ -34,7 +34,7 @@ export function fdKeyFromSession(
         subscriberUri: session.subscriberUrl,
     };
     if (session.subscriberId) counterparty.subscriberId = session.subscriberId;
-    return {
+    const key: FdTransactionKey = {
         domain,
         version,
         transactionId,
@@ -42,6 +42,10 @@ export function fdKeyFromSession(
         npType: session.npType,
         counterparty,
     };
+    // An FD session's engine fixtures, built from its declaration (ui-backend stores them).
+    const fixturesKey = (session as { fdFixturesKey?: unknown }).fdFixturesKey;
+    if (typeof fixturesKey === 'string' && fixturesKey) key.fixturesKey = fixturesKey;
+    return key;
 }
 
 /** Parses `X-Pwb-Fd-Path-Params` (a JSON object of strings); undefined when absent or bad. */
