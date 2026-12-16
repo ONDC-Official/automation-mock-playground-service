@@ -1,5 +1,5 @@
 import { createCache } from '../../cache/cache-factory';
-import { newMockRunnerConfigCache } from './config-cache';
+import { fdgenKey, isFdgenFlowId, newMockRunnerConfigCache } from './config-cache';
 
 const configFor = (domain: string, version: string) => ({
     meta: { domain, version, flowId: 'f1' },
@@ -66,5 +66,58 @@ describe('getMockRunnerConfig workbench URIs', () => {
             'http://api-service.local/api/ONDC:RET10/1.2.5/seller'
         );
         expect(td.bap_id).toBe('api-service.local');
+    });
+});
+
+describe('generated FD flows (fdg_…): one runner config per session', () => {
+    const generated = (flowId: string, marker: string) => ({
+        meta: { domain: 'ONDC:FIS14:FD', version: '0.1.4', flowId },
+        transaction_data: { transaction_id: 't', latest_timestamp: '' },
+        steps: [],
+        description: marker,
+    });
+
+    it('reads FDGEN::<sessionId>::<flowId> from the workbench cache, never the config service', async () => {
+        const cache1 = createCache('mock');
+        const cache0 = createCache('mock');
+        await cache0.set(
+            fdgenKey('s1', 'fdg_m_1_booking_a'),
+            generated('fdg_m_1_booking_a', 'session 1'),
+            {} as never
+        );
+        await cache0.set(
+            fdgenKey('s2', 'fdg_m_1_booking_a'),
+            generated('fdg_m_1_booking_a', 'session 2'),
+            {} as never
+        );
+        const c = newMockRunnerConfigCache(cache1, cache0);
+        const one = await c.getMockRunnerConfig('ONDC:FIS14:FD', '0.1.4', 'fdg_m_1_booking_a', 'FD', 's1');
+        const two = await c.getMockRunnerConfig('ONDC:FIS14:FD', '0.1.4', 'fdg_m_1_booking_a', 'FD', 's2');
+        expect((one as { description?: string }).description).toBe('session 1');
+        expect((two as { description?: string }).description).toBe('session 2');
+        expect(one.transaction_data.bap_uri).toMatch(/\/investor-app$/);
+    });
+
+    it('a generated flow with no stored config fails naming the key', async () => {
+        const c = newMockRunnerConfigCache(createCache('mock'), createCache('mock'));
+        await expect(
+            c.getMockRunnerConfig('ONDC:FIS14:FD', '0.1.4', 'fdg_x', 'FD', 's9')
+        ).rejects.toThrow('FDGEN::s9::fdg_x');
+    });
+
+    it('a generated flow needs the sessionId', async () => {
+        const c = newMockRunnerConfigCache(createCache('mock'), createCache('mock'));
+        await expect(
+            c.getMockRunnerConfig('ONDC:FIS14:FD', '0.1.4', 'fdg_x', 'FD')
+        ).rejects.toThrow('sessionId required for generated FD flow fdg_x');
+        await expect(
+            c.getRunnerInstance('ONDC:FIS14:FD', '0.1.4', 'fdg_x', 'FD')
+        ).rejects.toThrow('sessionId required');
+    });
+
+    it('isFdgenFlowId: only fdg_ ids', () => {
+        expect(isFdgenFlowId('fdg_s_1_booking_a')).toBe(true);
+        expect(isFdgenFlowId('fd_booking')).toBe(false);
+        expect(isFdgenFlowId(undefined)).toBe(false);
     });
 });

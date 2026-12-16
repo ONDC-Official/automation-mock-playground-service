@@ -158,6 +158,26 @@ describe('FD engine adapter', () => {
         );
     });
 
+    it("an FD session's fixtures: read from Redis under its fdFixturesKey, one engine per fixture set", async () => {
+        process.env.FD_SUBSCRIBER_ID = 'workbench.ondc.org';
+        process.env.FD_SUBSCRIBER_URL_BASE = 'https://workbench.ondc.org/fd/';
+        process.env.FD_SIGNING_PRIVATE_KEY = 'priv';
+        process.env.FD_UNIQUE_KEY_ID = 'ukid-1';
+        const cache0 = createCache('mock');
+        const z = await import('zod');
+        await cache0.set('FDGEN::fixtures::aaa', { schemes: ['A'] }, z.unknown());
+        const cache = WorkbenchCacheService(cache0);
+        await (await openFdTransaction(cache, { ...key, fixturesKey: 'FDGEN::fixtures::aaa' })).release();
+        await (await openFdTransaction(cache, { ...key, fixturesKey: 'FDGEN::fixtures::aaa' })).release();
+        await (await openFdTransaction(cache, key)).release();
+        expect(mockCreateEngine).toHaveBeenCalledTimes(2);
+        expect(mockCreateEngine).toHaveBeenNthCalledWith(1, expect.objectContaining({ fixtures: { schemes: ['A'] } }));
+        expect(mockCreateEngine.mock.calls[1]?.[0]).not.toHaveProperty('fixtures');
+        // Fixtures gone from Redis: the default engine, which is already cached.
+        await (await openFdTransaction(cache, { ...key, fixturesKey: 'FDGEN::fixtures::gone' })).release();
+        expect(mockCreateEngine).toHaveBeenCalledTimes(2);
+    });
+
     it('reads the route table from the config service when FD_ROUTE_TABLE is unset', async () => {
         delete process.env.FD_ROUTE_TABLE;
         process.env.CONFIG_SERVICE_URL = 'http://config.local';
