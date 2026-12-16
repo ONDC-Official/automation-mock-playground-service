@@ -86,3 +86,44 @@ export type TransactionCache = z.infer<typeof TransactionCacheSchema>;
 export type SessionCache = z.infer<typeof SessionCacheSchema>;
 export type Expectation = z.infer<typeof ExpectationSchema>;
 export type SubscriberCache = z.infer<typeof SubscriberCacheSchema>;
+
+// What the mock needs of a GCR compliance session's state (written by the backend).
+export const GcrSessionCacheSchema = z.object({
+    role: z.string(),
+    testBuyerId: z.string(),
+    testBuyerUri: z.string().optional(),
+    // where the domain's catalog_rejection carries its errors (from its deployed spec)
+    catalogRejectionErrors: z.enum(['message.errors', 'errors']).optional(),
+});
+
+// The on-demand pull request (case S3) a seller app sent, kept as evidence.
+export const GcrPullSchema = z.object({
+    receivedAt: z.string(),
+    subscriberId: z.string().optional(),
+    ukId: z.string().optional(),
+    signatureValid: z.boolean(),
+    body: z.unknown(),
+    errors: z.array(z.string()),
+    // set when the request was accepted and started the case
+    flowId: z.string().optional(),
+    transactionId: z.string().optional(),
+});
+
+// The whole GCR state, for the pull: the backend's other fields are kept as they are.
+export const GcrStateSchema = z
+    .object({
+        cases: z.array(
+            z
+                .object({
+                    flowId: z.string(),
+                    trigger: z.string().optional(),
+                })
+                .loose()
+        ),
+        pull: GcrPullSchema.optional(),
+        testingPartner: z.unknown().optional(),
+    })
+    .loose();
+
+export type GcrPull = z.infer<typeof GcrPullSchema>;
+export type GcrState = z.infer<typeof GcrStateSchema>;

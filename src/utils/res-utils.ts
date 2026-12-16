@@ -92,6 +92,18 @@ export function sendError(
     });
 }
 
+// For endpoints whose status and body are fixed by an outside contract
+// (e.g. the GCR catalogue pull), not by this service's response envelope.
+export function sendJson(res: Response, statusCode: number, body: unknown) {
+    if (res.headersSent) {
+        resUtilsLogger.warning(
+            'Attempted to send response after headers were sent'
+        );
+        return res;
+    }
+    return res.status(statusCode).json(body);
+}
+
 export function sendAck(res: Response, context: BecknContext) {
     return res.status(200).json({
         context: context,

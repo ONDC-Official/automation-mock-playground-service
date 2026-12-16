@@ -6,6 +6,7 @@ import {
     MockStatusCode,
 } from '../../../types/mock-service-types';
 import { getReferenceData } from '../../../utils/flow-utils';
+import { isGcrFlow } from '../../../utils/runner-utils';
 import { buildPendingStep } from './pending-step';
 import { reduceApiDataList } from './reduce-history';
 import {
@@ -67,7 +68,9 @@ export class FlowMapBuilder {
     }
 
     build(): FlowMap {
-        const apiList = reduceApiDataList(this.transactionData.apiList).sort(
+        const apiList = reduceApiDataList(this.transactionData.apiList, {
+            keepRepeats: isGcrFlow(this.transactionData.flowId),
+        }).sort(
             (a, b) =>
                 new Date(a.timestamp).getTime() -
                 new Date(b.timestamp).getTime()
