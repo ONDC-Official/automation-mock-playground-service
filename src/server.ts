@@ -50,13 +50,22 @@ const createServer = (): Application => {
         return sendSuccess(res, { status: 'ok' });
     });
 
-    app.use(express.json({ limit: '3mb' }));
+    app.use(
+        express.json({
+            limit: '3mb',
+            // The GCR catalogue pull is signed over the exact bytes of its body.
+            verify: (req, _res, buf) => {
+                if (req.url?.endsWith('/gcr/pull'))
+                    (req as unknown as { rawBody?: Buffer }).rawBody = buf;
+            },
+        })
+    );
     app.use(express.urlencoded({ extended: true }));
 
     const base = '/mock/playground';
     app.use(`${base}`, router);
 
-// for local environment routing
+    // for local environment routing
     app.use('/mock/:domain/:version', router);
 
     // Error Handling

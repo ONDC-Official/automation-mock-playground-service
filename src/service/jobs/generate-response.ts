@@ -9,7 +9,7 @@ import {
     SEND_TO_API_SERVICE_JOB,
 } from './api-service-request';
 import { WorkbenchCacheServiceType } from '../cache/workbench-cache';
-import { getSaveDataConfig } from '../../utils/runner-utils';
+import { getSaveDataConfig, isGcrUsecase } from '../../utils/runner-utils';
 import { buildErrorPayload } from '../../utils/build-error-payload';
 
 export const GENERATE_PAYLOAD_JOB = 'GENERATE_PAYLOAD_JOB';
@@ -124,6 +124,16 @@ export function createGeneratePayloadJobHandler(
                 txnMockData.bapUri = flowContext.subscriberUrl;
             } else {
                 txnMockData.bppUri = flowContext.subscriberUrl;
+            }
+
+            // GCR compliance sessions: test buyer ID etc. for the flow's generators
+            if (isGcrUsecase(flowContext.apiSessionCache.usecaseId)) {
+                const gcr = await workbenchCache
+                    .NpSessionalCacheService()
+                    .getGcrSessionData(flowContext.sessionId);
+                if (gcr) {
+                    txnMockData.gcr = gcr;
+                }
             }
 
             const finvuUrl = process.env.FINVU_AA_SERVICE_URL;
