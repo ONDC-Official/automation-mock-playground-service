@@ -77,8 +77,7 @@ export async function fetchGcrMockRunnerConfigFromService(
     flowId: string,
     usecaseId: string
 ) {
-    const baseUrl =
-        process.env.GCR_CONFIG_SERVICE_URL || process.env.CONFIG_SERVICE_URL;
+    const baseUrl = process.env.CONFIG_SERVICE_URL;
     const role = usecaseId === 'GCR_BUYER' ? 'buyer' : 'seller';
     try {
         const data = await axios.get(baseUrl + `/gcr/mock/playground`, {

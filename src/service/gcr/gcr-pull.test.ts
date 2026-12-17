@@ -1,4 +1,3 @@
-import { createHash, generateKeyPairSync, sign } from 'crypto';
 import { z } from 'zod';
 import { ICacheService } from '../../cache/cache-interface';
 import { WorkbenchCacheService } from '../cache/workbench-cache';
@@ -6,7 +5,7 @@ import {
     createGcrPullService,
     GcrPullError,
     pullBodyErrors,
-    verifyOndcSignature,
+    readSigner,
 } from './gcr-pull';
 
 const SELLER = 'seller.example';
@@ -26,24 +25,9 @@ const memoryCache = (store: Record<string, unknown>): ICacheService => ({
     deletePattern: async () => 0,
 });
 
-const { publicKey, privateKey } = generateKeyPairSync('ed25519');
-const registryKey = publicKey
-    .export({ format: 'der', type: 'spki' })
-    .toString('base64');
-
-const signed = (rawBody: Buffer, subscriberId = SELLER) => {
-    const created = Math.floor(Date.now() / 1000);
-    const expires = created + 300;
-    const digest = createHash('blake2b512').update(rawBody).digest('base64');
-    const signature = sign(
-        null,
-        Buffer.from(
-            `(created): ${created}\n(expires): ${expires}\ndigest: BLAKE-512=${digest}`
-        ),
-        privateKey
-    ).toString('base64');
-    return `Signature keyId="${subscriberId}|k1|ed25519",algorithm="ed25519",created="${created}",expires="${expires}",headers="(created) (expires) digest",signature="${signature}"`;
-};
+// ONIX has checked the signature against the registry before the pull gets here.
+const signed = (subscriberId = SELLER, ukId = 'k1') =>
+    `Signature keyId="${subscriberId}|${ukId}|ed25519",algorithm="ed25519",created="1",expires="2",headers="(created) (expires) digest",signature="c2ln"`;
 
 const setup = (gcr: Record<string, unknown> = {}) => {
     const store: Record<string, unknown> = {
@@ -74,17 +58,16 @@ const setup = (gcr: Record<string, unknown> = {}) => {
     const startFlow = jest.fn().mockResolvedValue({});
     const service = createGcrPullService(
         WorkbenchCacheService(memoryCache(store)),
-        startFlow,
-        async () => registryKey
+        startFlow
     );
     const state = () => store[`GCR_SESSION_${SESSION}`] as Record<string, any>;
     return { store, startFlow, service, state };
 };
 
-const request = (body: unknown, subscriberId = SELLER) => {
-    const rawBody = Buffer.from(JSON.stringify(body));
-    return { authorization: signed(rawBody, subscriberId), rawBody, body };
-};
+const request = (body: unknown, subscriberId = SELLER) => ({
+    authorization: signed(subscriberId),
+    body,
+});
 
 describe('pullBodyErrors', () => {
     it('accepts city codes and the session domain', () => {
@@ -101,14 +84,22 @@ describe('pullBodyErrors', () => {
     });
 });
 
-describe('verifyOndcSignature', () => {
-    it('rejects a body other than the signed one', async () => {
-        const result = await verifyOndcSignature(
-            signed(Buffer.from('{"a":1}')),
-            Buffer.from('{"a":2}'),
-            async () => registryKey
+describe('readSigner', () => {
+    it('reads the subscriber ID and key ID from the keyId', () => {
+        expect(readSigner(signed())).toEqual({
+            subscriberId: SELLER,
+            ukId: 'k1',
+        });
+    });
+
+    it('needs the header and a full keyId', () => {
+        expect(readSigner(undefined).error).toBe(
+            'Authorization header is missing'
         );
-        expect(result.error).toBe('Signature does not match the request body');
+        expect(readSigner('Signature keyId="seller.example"')).toMatchObject({
+            subscriberId: SELLER,
+            error: expect.stringContaining('keyId'),
+        });
     });
 });
 
@@ -175,34 +166,28 @@ describe('GCR catalogue pull', () => {
         expect(startFlow.mock.calls[1][0]).toBe(SESSION);
     });
 
-    it('answers 401 for a tampered body and does not start the case', async () => {
-        const { service, startFlow, state } = setup();
-        const input = request({ city: ['std:080'], domain: DOMAIN });
-
+    it('answers 401 without an Authorization header and does not start the case', async () => {
+        const { service, startFlow } = setup();
         await expect(
-            service.handlePull({
-                ...input,
-                rawBody: Buffer.from('{"city":["std:011"]}'),
-            })
+            service.handlePull({ body: { city: ['std:080'], domain: DOMAIN } })
         ).rejects.toMatchObject({ status: 401, code: 'INVALID_SIGNATURE' });
-
         expect(startFlow).not.toHaveBeenCalled();
-        expect(state().pull).toMatchObject({ signatureValid: false });
     });
 
-    it('keeps accepted evidence when a later request fails the signature', async () => {
-        const { service, state } = setup();
+    it('answers 401 for a keyId without a key ID, and keeps accepted evidence', async () => {
+        const { service, startFlow, state } = setup();
         const accepted = await service.handlePull(
             request({ city: ['std:080'], domain: DOMAIN })
         );
 
         await expect(
             service.handlePull({
-                ...request({ city: ['std:080'], domain: DOMAIN }),
-                rawBody: Buffer.from('{}'),
+                authorization: 'Signature keyId="seller.example"',
+                body: { city: ['std:080'], domain: DOMAIN },
             })
         ).rejects.toBeInstanceOf(GcrPullError);
 
+        expect(startFlow).toHaveBeenCalledTimes(1);
         expect(state().pull.transactionId).toBe(accepted.transaction_id);
     });
 
