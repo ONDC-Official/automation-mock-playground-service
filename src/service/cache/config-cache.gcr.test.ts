@@ -39,7 +39,6 @@ describe('GCR flow configs', () => {
         mockedGet.mockImplementation(async () => ({ data: gcrConfig() }));
         process.env.API_SERVICE_URL = 'https://wb.example/api-service';
         process.env.CONFIG_SERVICE_URL = 'https://config.example';
-        process.env.GCR_CONFIG_SERVICE_URL = 'http://gcr-config.example';
     });
 
     it('loads a GCR flow from the GCR endpoint and runs it on the session domain', async () => {
@@ -54,7 +53,7 @@ describe('GCR flow configs', () => {
         );
 
         expect(mockedGet).toHaveBeenCalledWith(
-            'http://gcr-config.example/gcr/mock/playground',
+            'https://config.example/gcr/mock/playground',
             {
                 params: {
                     role: 'seller',

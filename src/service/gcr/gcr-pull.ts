@@ -1,12 +1,4 @@
-import {
-    createHash,
-    createPublicKey,
-    generateKeyPairSync,
-    randomUUID,
-    sign,
-    verify,
-} from 'crypto';
-import axios from 'axios';
+import { randomUUID } from 'crypto';
 import { IQueueService } from '../../queue/IQueueService';
 import { GcrPull } from '../../types/cache-types';
 import { fetchFlow } from '../../utils/flow-utils';
@@ -17,8 +9,9 @@ import { actOnFlowService } from '../flows/process-flow';
 /**
  * On-demand pull (GCR test case S3): the seller app asks the GCR to pull its
  * catalogue by calling POST mgmt/api/v1/catalog/pull, signed like a Beckn call.
- * It is not a Beckn action: the API service only proxies it here. A valid
- * request starts the case's flow, which sends the search.
+ * It is not a Beckn action: ONIX checks its signature against the registry, as
+ * for any call, and proxies it here. A valid request starts the case's flow,
+ * which sends the search.
  */
 
 /** A rejected pull request: the status and body the seller app gets back. */
@@ -33,100 +26,32 @@ export class GcrPullError extends Error {
     }
 }
 
-const trimSlash = (url: string) => url.replace(/\/+$/, '');
-
-/** Seconds a signature may be ahead of or behind this server's clock. */
-const CLOCK_SKEW = 60;
-
-export type LookupSigningKey = (
-    subscriberId: string,
-    ukId: string
-) => Promise<string | undefined>;
-
-const lookupSigningKey: LookupSigningKey = async (subscriberId, ukId) => {
-    const registryUrl = trimSlash(process.env.GCR_REGISTRY_URL || '');
-    const response = await axios.post(`${registryUrl}/lookup`, {
-        subscriber_id: subscriberId,
-        ukId,
-    });
-    return response.data?.[0]?.signing_public_key;
-};
-
 const headerField = (header: string, name: string) =>
     new RegExp(`${name}="([^"]*)"`).exec(header)?.[1];
 
-// DER prefix that turns a raw 32-byte ed25519 public key into a SubjectPublicKeyInfo
-const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex');
-
-const toPublicKey = (base64Key: string) => {
-    const key = Buffer.from(base64Key, 'base64');
-    return createPublicKey({
-        key:
-            key.length === 32 ? Buffer.concat([ED25519_SPKI_PREFIX, key]) : key,
-        format: 'der',
-        type: 'spki',
-    });
-};
-
-const signingString = (created: number, expires: number, rawBody: Buffer) => {
-    const digest = createHash('blake2b512').update(rawBody).digest('base64');
-    return `(created): ${created}\n(expires): ${expires}\ndigest: BLAKE-512=${digest}`;
-};
+export interface PullSigner {
+    subscriberId?: string;
+    ukId?: string;
+    error?: string;
+}
 
 /**
- * Checks an ONDC Authorization header against the exact bytes of the body.
- * Returns the signer and the reason the signature is not acceptable, if any.
+ * The signer named in the Authorization header. ONIX has verified the signature
+ * against the registry before forwarding the pull, but lets a request without
+ * the header through, so the header is required here.
  */
-export const verifyOndcSignature = async (
-    header: string | undefined,
-    rawBody: Buffer,
-    lookup: LookupSigningKey = lookupSigningKey,
-    now: number = Math.floor(Date.now() / 1000)
-): Promise<{ subscriberId?: string; ukId?: string; error?: string }> => {
+export const readSigner = (header: string | undefined): PullSigner => {
     if (!header) return { error: 'Authorization header is missing' };
     const [subscriberId, ukId] = (headerField(header, 'keyId') ?? '').split(
         '|'
     );
-    const created = Number(headerField(header, 'created'));
-    const expires = Number(headerField(header, 'expires'));
-    const signature = headerField(header, 'signature');
-    if (!subscriberId || !ukId || !created || !expires || !signature) {
+    if (!subscriberId || !ukId) {
         return {
-            subscriberId,
-            ukId,
-            error: 'Authorization header needs keyId, created, expires and signature',
+            subscriberId: subscriberId || undefined,
+            error: 'Authorization header needs a keyId of subscriber_id|unique_key_id|algorithm',
         };
     }
-    const signer = { subscriberId, ukId };
-    if (created > now + CLOCK_SKEW || expires < now - CLOCK_SKEW) {
-        return { ...signer, error: 'Signature is expired or not yet valid' };
-    }
-    let publicKey: string | undefined;
-    try {
-        publicKey = await lookup(subscriberId, ukId);
-    } catch {
-        return { ...signer, error: 'Registry lookup failed' };
-    }
-    if (!publicKey) {
-        return {
-            ...signer,
-            error: `${subscriberId} was not found in the registry`,
-        };
-    }
-    let valid = false;
-    try {
-        valid = verify(
-            null,
-            Buffer.from(signingString(created, expires, rawBody)),
-            toPublicKey(publicKey),
-            Buffer.from(signature, 'base64')
-        );
-    } catch {
-        valid = false;
-    }
-    return valid
-        ? signer
-        : { ...signer, error: 'Signature does not match the request body' };
+    return { subscriberId, ukId };
 };
 
 const CITY = /^(std:\d{2,5}|\*)$/;
@@ -151,7 +76,6 @@ export const pullBodyErrors = (body: unknown, domain: string): string[] => {
 
 export interface PullRequestInput {
     authorization?: string;
-    rawBody: Buffer;
     body: unknown;
     /** The version in the URL the pull was sent to (/<domain>/<version>/gcr/pull). */
     version?: string;
@@ -203,15 +127,14 @@ export const flowStarter =
 
 export const createGcrPullService = (
     workbenchCache: WorkbenchCacheServiceType,
-    startFlow: StartFlow,
-    registryLookup?: LookupSigningKey
+    startFlow: StartFlow
 ) => {
     const sessions = () => workbenchCache.NpSessionalCacheService();
 
     const acceptPull = async (
         sessionId: string,
-        input: PullRequestInput,
-        lookup = registryLookup
+        signature: PullSigner,
+        body: unknown
     ) => {
         const gcr = await sessions().getGcrState(sessionId);
         const pullCase = gcr?.cases.find(c => c.trigger === 'NP_PULL');
@@ -223,14 +146,9 @@ export const createGcrPullService = (
         }
         const session = await sessions().getSessionData(sessionId);
 
-        const signature = await verifyOndcSignature(
-            input.authorization,
-            input.rawBody,
-            lookup
-        );
         const errors = [
             ...(signature.error ? [signature.error] : []),
-            ...pullBodyErrors(input.body, session.domain),
+            ...pullBodyErrors(body, session.domain),
         ];
         const transactionId = randomUUID();
         const pull: GcrPull = {
@@ -238,15 +156,15 @@ export const createGcrPullService = (
             subscriberId: signature.subscriberId,
             ukId: signature.ukId,
             signatureValid: !signature.error,
-            body: input.body ?? null,
+            body: body ?? null,
             errors,
             ...(errors.length
                 ? {}
                 : { flowId: pullCase.flowId, transactionId }),
         };
 
-        // The signer is only a claim until the signature verifies: a request that
-        // fails it must not replace the evidence of a pull that was accepted.
+        // A request without a usable signer must not replace the evidence of a
+        // pull that was accepted.
         if (!(signature.error && gcr.pull?.transactionId)) {
             await sessions().saveGcrState(sessionId, { ...gcr, pull });
         }
@@ -264,7 +182,7 @@ export const createGcrPullService = (
         // transaction into the session once the search goes out.
         await sessions().setActiveFlow(sessionId, pullCase.flowId);
         try {
-            const cities = (input.body as { city: string[] }).city;
+            const cities = (body as { city: string[] }).city;
             await startFlow(sessionId, pullCase.flowId, transactionId, {
                 city_code: cities[0],
             });
@@ -289,9 +207,8 @@ export const createGcrPullService = (
 
     /** A seller app's request: the signer and the domain pick the session. */
     const handlePull = async (input: PullRequestInput) => {
-        const signer = headerField(input.authorization ?? '', 'keyId')?.split(
-            '|'
-        )[0];
+        const signature = readSigner(input.authorization);
+        const signer = signature.subscriberId;
         if (!signer) {
             throw new GcrPullError(
                 401,
@@ -315,13 +232,13 @@ export const createGcrPullService = (
                 'NO_GCR_SESSION'
             );
         }
-        return acceptPull(sessionId, input);
+        return acceptPull(sessionId, signature, input.body);
     };
 
     /**
      * Testing sessions have no seller app to call the pull URL, so the page
-     * asks for the request. It is signed with a one-off key and goes through
-     * the same checks as a seller app's request.
+     * asks for the request. It comes from the workbench itself, not through
+     * ONIX, so it names its signer directly and goes through the same checks.
      */
     const sendTestPull = async (sessionId: string, subscriberId: string) => {
         const gcr = await sessions().getGcrState(sessionId);
@@ -332,24 +249,10 @@ export const createGcrPullService = (
             );
         }
         const session = await sessions().getSessionData(sessionId);
-        const body = { city: ['std:080'], domain: session.domain };
-        const rawBody = Buffer.from(JSON.stringify(body));
-        const { publicKey, privateKey } = generateKeyPairSync('ed25519');
-        const created = Math.floor(Date.now() / 1000);
-        const expires = created + 300;
-        const signature = sign(
-            null,
-            Buffer.from(signingString(created, expires, rawBody)),
-            privateKey
-        ).toString('base64');
-        const authorization = `Signature keyId="${subscriberId}|test-pull|ed25519",algorithm="ed25519",created="${created}",expires="${expires}",headers="(created) (expires) digest",signature="${signature}"`;
         return acceptPull(
             sessionId,
-            { authorization, rawBody, body },
-            async () =>
-                publicKey
-                    .export({ format: 'der', type: 'spki' })
-                    .toString('base64')
+            { subscriberId, ukId: 'test-pull' },
+            { city: ['std:080'], domain: session.domain }
         );
     };
 

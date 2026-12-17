@@ -22,14 +22,11 @@ export const pullVersion = (originalUrl: string) =>
     /\/mock\/[^/]+\/([^/]+)\/gcr\/pull/.exec(originalUrl.split('?')[0])?.[1];
 
 export const gcrControllers = (pullService: GcrPullService) => ({
-    // The seller app's request, proxied as it came by the API service.
+    // The seller app's request, proxied by the API service once ONIX has checked its signature.
     pullCatalog: async (req: Request, res: Response) => {
         try {
             const result = await pullService.handlePull({
                 authorization: req.headers.authorization,
-                rawBody:
-                    (req as Request & { rawBody?: Buffer }).rawBody ??
-                    Buffer.from(''),
                 body: req.body,
                 version: pullVersion(req.originalUrl),
             });
