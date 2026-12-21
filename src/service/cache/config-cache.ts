@@ -4,7 +4,12 @@ import {
     MockRunnerConfig,
     MockRunnerConfigSchema,
 } from '../../types/mock-runner-types';
-import { fetchMockRunnerConfigFromService } from '../../utils/runner-utils';
+import {
+    fetchGcrMockRunnerConfigFromService,
+    fetchMockRunnerConfigFromService,
+    GCR_BUILD_DOMAIN,
+    isGcrUsecase,
+} from '../../utils/runner-utils';
 import logger from '../../utils/logger';
 const resolveApiServiceUrls = () => {
     let url =
@@ -67,6 +72,22 @@ export const newMockRunnerConfigCache = (
         return `${domain.trim()}::${version?.trim() ?? ''}::${flowId?.trim() ?? ''}::${usecaseId?.trim() ?? ''}`;
     };
 
+    // GCR flows are shared by every retail domain, but a config carries the
+    // session's domain and version, so each gets its own entry. The key starts
+    // with the GCR build's domain so clear-flows?domain=ONDC:GCR* evicts them all.
+    const createConfigKey = (
+        domain: string,
+        version: string,
+        flowId: string,
+        usecaseId: string
+    ) =>
+        createKey(
+            isGcrUsecase(usecaseId) ? `${GCR_BUILD_DOMAIN}@${domain}` : domain,
+            version,
+            flowId,
+            usecaseId
+        );
+
     const getMockRunnerConfig = async (
         domain: string,
         version: string,
@@ -125,7 +146,7 @@ export const newMockRunnerConfigCache = (
             });
             config = val;
         } else {
-            const key = createKey(domain, version, flowId, usecaseId);
+            const key = createConfigKey(domain, version, flowId, usecaseId);
             logger.debug('getMockRunnerConfig: reading config cache', { key });
             try {
                 config = await cache1.get(key, MockRunnerConfigSchema);
@@ -143,12 +164,22 @@ export const newMockRunnerConfigCache = (
                     { key, domain, version, flowId, usecaseId }
                 );
                 try {
-                    config = await fetchMockRunnerConfigFromService(
-                        domain,
-                        version,
-                        flowId,
-                        usecaseId
-                    );
+                    if (isGcrUsecase(usecaseId)) {
+                        config = await fetchGcrMockRunnerConfigFromService(
+                            flowId,
+                            usecaseId
+                        );
+                        // the flow runs on the participant's retail domain
+                        config.meta.domain = domain;
+                        config.meta.version = version;
+                    } else {
+                        config = await fetchMockRunnerConfigFromService(
+                            domain,
+                            version,
+                            flowId,
+                            usecaseId
+                        );
+                    }
                 } catch (err) {
                     logger.error(
                         'getMockRunnerConfig: fetchMockRunnerConfigFromService failed',
@@ -303,7 +334,7 @@ export const newMockRunnerConfigCache = (
             mockRunnerInFlight.set(runtimeKey, promise);
             return promise;
         } else {
-            const key = createKey(domain, version, flowId, usecaseId);
+            const key = createConfigKey(domain, version, flowId, usecaseId);
 
             if (mockRunnerInstances.has(key)) {
                 logger.debug('getRunnerInstance: in-memory hit', { key });
