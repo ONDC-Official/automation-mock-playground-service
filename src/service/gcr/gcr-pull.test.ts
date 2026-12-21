@@ -191,6 +191,23 @@ describe('GCR catalogue pull', () => {
         expect(state().pull.transactionId).toBe(accepted.transaction_id);
     });
 
+    it('keeps accepted evidence when a later request has a bad body', async () => {
+        const { service, startFlow, state } = setup();
+        const accepted = await service.handlePull(
+            request({ city: ['std:080'], domain: DOMAIN })
+        );
+
+        await expect(
+            service.handlePull(request({ city: [], domain: DOMAIN }))
+        ).rejects.toMatchObject({ status: 400, code: 'INVALID_PULL_REQUEST' });
+
+        expect(startFlow).toHaveBeenCalledTimes(1);
+        expect(state().pull).toMatchObject({
+            transactionId: accepted.transaction_id,
+            errors: [],
+        });
+    });
+
     it('answers 400 for a signed request with a bad body', async () => {
         const { service, startFlow, state } = setup();
         await expect(

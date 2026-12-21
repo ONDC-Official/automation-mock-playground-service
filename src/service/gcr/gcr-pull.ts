@@ -163,9 +163,9 @@ export const createGcrPullService = (
                 : { flowId: pullCase.flowId, transactionId }),
         };
 
-        // A request without a usable signer must not replace the evidence of a
-        // pull that was accepted.
-        if (!(signature.error && gcr.pull?.transactionId)) {
+        // A rejected request, for its signer or its body, must not replace the
+        // evidence of a pull that was accepted: S3 is evaluated on that one.
+        if (!(errors.length && gcr.pull?.transactionId)) {
             await sessions().saveGcrState(sessionId, { ...gcr, pull });
         }
 
