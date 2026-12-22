@@ -11,6 +11,7 @@ RUN apk add --no-cache python3 make g++
 
 # Copy package files
 COPY package*.json ./
+COPY vendor ./vendor
 
 # Install all dependencies (including dev dependencies for building)
 RUN npm ci
@@ -44,6 +45,7 @@ RUN addgroup -g 1001 -S nodejs && \
 
 # Copy package files
 COPY package*.json ./
+COPY vendor ./vendor
 
 # Copy node_modules from builder
 COPY --from=builder --chown=nodejs:nodejs /app/node_modules ./node_modules

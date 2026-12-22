@@ -31,6 +31,46 @@ const resolveApiServiceUrls = () => {
     return { url, ownerId };
 };
 
+// FLOWGEN: the key change that lets generated flows run. In the PR only PLAYGROUND-FLOW configs were
+// per session; every other runner config came from config-service, shared by all sessions. A
+// generated flow (`fdg_…`) differs per declaration, so its config is read from the session's own
+// key FDGEN::<sessionId>::<flowId>, which ui-backend wrote when the session was created.
+// getMockRunnerConfig and getRunnerInstance below both go through sessionRuntimeKey.
+/** Flow ids flowgen generates for an FD session (`fdg_…`); their configs live per session. */
+export const isFdgenFlowId = (flowId: string | undefined): boolean =>
+    typeof flowId === 'string' && flowId.startsWith('fdg_');
+
+/** Where ui-backend stores a generated FD flow's runner config for one session. */
+export const fdgenKey = (sessionId: string, flowId: string): string =>
+    `FDGEN::${sessionId}::${flowId}`;
+
+/**
+ * The workbench-cache key of a session-scoped runner config, or undefined for a config shared by
+ * every session (served by the config service). PLAYGROUND-FLOW: the session's playground config;
+ * a generated FD flow (`fdg_…`): that flow's config for the session.
+ */
+const sessionRuntimeKey = (
+    flowId: string,
+    usecaseId: string,
+    sessionId: string | undefined
+): string | undefined => {
+    const playground = usecaseId === 'PLAYGROUND-FLOW';
+    const fdgen = isFdgenFlowId(flowId);
+    if (!playground && !fdgen) return undefined;
+    if (!sessionId) {
+        logger.error('session-scoped runner config without sessionId', {
+            flowId,
+            usecaseId,
+        });
+        throw new Error(
+            playground
+                ? 'sessionId required for PLAYGROUND-FLOW usecase'
+                : `sessionId required for generated FD flow ${flowId}`
+        );
+    }
+    return playground ? 'PLAYGROUND_' + sessionId : fdgenKey(sessionId, flowId);
+};
+
 export const newMockRunnerConfigCache = (
     cache1: ICacheService, // config cache
     cache0: ICacheService // workbench cache
@@ -106,17 +146,8 @@ export const newMockRunnerConfigCache = (
             sessionId,
         });
         let config: MockRunnerConfig | null = null;
-        if (usecaseId === 'PLAYGROUND-FLOW') {
-            if (!sessionId) {
-                logger.error(
-                    'getMockRunnerConfig: PLAYGROUND-FLOW missing sessionId',
-                    { domain, version, flowId, usecaseId }
-                );
-                throw new Error(
-                    'sessionId required for PLAYGROUND-FLOW usecase'
-                );
-            }
-            const runtimeKey = 'PLAYGROUND_' + sessionId;
+        const runtimeKey = sessionRuntimeKey(flowId, usecaseId, sessionId);
+        if (runtimeKey !== undefined) {
             logger.debug('getMockRunnerConfig: reading playground cache', {
                 runtimeKey,
             });
@@ -136,11 +167,11 @@ export const newMockRunnerConfigCache = (
             }
             if (val == null) {
                 logger.error(
-                    'getMockRunnerConfig: no config in runtime cache for playground session',
-                    { runtimeKey, sessionId }
+                    'getMockRunnerConfig: no config in runtime cache for the session',
+                    { runtimeKey, sessionId, flowId }
                 );
                 throw new Error(
-                    `No config found in runtime cache for session ${sessionId}`
+                    `No config found in runtime cache for session ${sessionId} (${runtimeKey})`
                 );
             }
             logger.debug('getMockRunnerConfig: playground cache hit', {
@@ -282,17 +313,8 @@ export const newMockRunnerConfigCache = (
             usecaseId,
             sessionId,
         });
-        if (usecaseId === 'PLAYGROUND-FLOW') {
-            if (!sessionId) {
-                logger.error(
-                    'getRunnerInstance: PLAYGROUND-FLOW missing sessionId',
-                    { domain, version, flowId, usecaseId }
-                );
-                throw new Error(
-                    'sessionId required for PLAYGROUND-FLOW usecase'
-                );
-            }
-            const runtimeKey = 'PLAYGROUND_' + sessionId;
+        const runtimeKey = sessionRuntimeKey(flowId, usecaseId, sessionId);
+        if (runtimeKey !== undefined) {
 
             if (mockRunnerInstances.has(runtimeKey)) {
                 logger.debug('getRunnerInstance: in-memory hit (playground)', {
