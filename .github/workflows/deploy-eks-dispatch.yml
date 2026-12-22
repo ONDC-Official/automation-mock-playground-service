@@ -11,6 +11,7 @@ on:
         options:
           - dev
           - staging
+          - uat
       source_ref:
         description: "Branch, tag, or SHA to build. Defaults to the workflow ref."
         required: false
@@ -52,6 +53,10 @@ jobs:
             ENVIRONMENT=staging
             IMAGE_TAG="prod-${SEMVER}-${SHORT_SHA}-r${{ github.run_id }}"
             TARGET_FILE="k8/aws/helm/service-layer/values-staging.yaml"
+          elif [ "${{ inputs.target }}" = "uat" ]; then
+            ENVIRONMENT=uat
+            IMAGE_TAG="uat-${SEMVER}-${SHORT_SHA}-r${{ github.run_id }}"
+            TARGET_FILE="k8/aws/helm/service-layer/values-uat.yaml"
           else
             ENVIRONMENT=dev
             IMAGE_TAG="dev-${SEMVER}-${SHORT_SHA}-r${{ github.run_id }}"
@@ -136,7 +141,15 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add "${{ env.TARGET_FILE }}"
           git commit -m "ci(dispatch): update automation-mock-playground-service image tag to ${{ env.IMAGE_TAG }} (${{ env.ENVIRONMENT }})"
+          pushed=false
           for i in 1 2 3; do
-            git pull --rebase origin main && git push && break
+            if git pull --rebase origin main && git push; then
+              pushed=true
+              break
+            fi
             sleep $((i * 5))
           done
+          if [ "$pushed" != true ]; then
+            echo "::error::Could not push the image tag update to automation-iac"
+            exit 1
+          fi
