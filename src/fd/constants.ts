@@ -4,8 +4,20 @@
  */
 export const FD_DOMAIN = 'ONDC:FIS14:FD';
 
+/**
+ * `FD_ENABLED=0` (or false/off/no) turns FD off in this playground: `isFdDomain` is then false
+ * for every domain, so no FD path runs. Set it on a playground that serves only Beckn domains
+ * when FD runs on its own playground. Unset, FD is on, as before.
+ */
+const fdTurnedOff = (): boolean =>
+    /^(0|false|off|no)$/i.test((process.env.FD_ENABLED ?? '').trim());
+
 export function isFdDomain(domain: string | undefined | null): boolean {
-    return typeof domain === 'string' && domain.trim() === FD_DOMAIN;
+    return (
+        typeof domain === 'string' &&
+        domain.trim() === FD_DOMAIN &&
+        !fdTurnedOff()
+    );
 }
 
 /** Internal `X-Pwb-*` headers (M2-DESIGN §2). Express lower-cases incoming names. */
