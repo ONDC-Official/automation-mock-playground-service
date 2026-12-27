@@ -165,16 +165,40 @@ describe('FD engine adapter', () => {
         process.env.FD_UNIQUE_KEY_ID = 'ukid-1';
         const cache0 = createCache('mock');
         const z = await import('zod');
-        await cache0.set('FDGEN::fixtures::aaa', { schemes: ['A'] }, z.unknown());
+        await cache0.set(
+            'FDGEN::fixtures::aaa',
+            { schemes: ['A'] },
+            z.unknown()
+        );
         const cache = WorkbenchCacheService(cache0);
-        await (await openFdTransaction(cache, { ...key, fixturesKey: 'FDGEN::fixtures::aaa' })).release();
-        await (await openFdTransaction(cache, { ...key, fixturesKey: 'FDGEN::fixtures::aaa' })).release();
+        await (
+            await openFdTransaction(cache, {
+                ...key,
+                fixturesKey: 'FDGEN::fixtures::aaa',
+            })
+        ).release();
+        await (
+            await openFdTransaction(cache, {
+                ...key,
+                fixturesKey: 'FDGEN::fixtures::aaa',
+            })
+        ).release();
         await (await openFdTransaction(cache, key)).release();
         expect(mockCreateEngine).toHaveBeenCalledTimes(2);
-        expect(mockCreateEngine).toHaveBeenNthCalledWith(1, expect.objectContaining({ fixtures: { schemes: ['A'] } }));
-        expect(mockCreateEngine.mock.calls[1]?.[0]).not.toHaveProperty('fixtures');
+        expect(mockCreateEngine).toHaveBeenNthCalledWith(
+            1,
+            expect.objectContaining({ fixtures: { schemes: ['A'] } })
+        );
+        expect(mockCreateEngine.mock.calls[1]?.[0]).not.toHaveProperty(
+            'fixtures'
+        );
         // Fixtures gone from Redis: the default engine, which is already cached.
-        await (await openFdTransaction(cache, { ...key, fixturesKey: 'FDGEN::fixtures::gone' })).release();
+        await (
+            await openFdTransaction(cache, {
+                ...key,
+                fixturesKey: 'FDGEN::fixtures::gone',
+            })
+        ).release();
         expect(mockCreateEngine).toHaveBeenCalledTimes(2);
     });
 
