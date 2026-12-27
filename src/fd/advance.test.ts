@@ -146,8 +146,16 @@ describe('advanceAfterSyncExchange', () => {
             `${TXN_ID}::${NP_URL}`,
             txnWith([
                 entry('quote_request', 'm-req-1', '2026-10-29T10:00:00.000Z'),
-                entry('application_create', 'm-ac-1', '2026-10-29T10:00:01.000Z'),
-                entry('on_application_create', 'm-oac-1', '2026-10-29T10:00:02.000Z'),
+                entry(
+                    'application_create',
+                    'm-ac-1',
+                    '2026-10-29T10:00:01.000Z'
+                ),
+                entry(
+                    'on_application_create',
+                    'm-oac-1',
+                    '2026-10-29T10:00:02.000Z'
+                ),
             ]),
             {} as never
         );
@@ -163,7 +171,11 @@ describe('advanceAfterSyncExchange', () => {
         await expect(
             advanceAfterSyncExchange(
                 { workbenchCache, queue },
-                { ...target, messageId: 'm-oac-1', sentActionId: 'on_application_create' },
+                {
+                    ...target,
+                    messageId: 'm-oac-1',
+                    sentActionId: 'on_application_create',
+                },
                 fast
             )
         ).resolves.toBe(true);

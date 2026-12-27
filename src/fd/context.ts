@@ -46,7 +46,8 @@ export function fdKeyFromSession(
     // (or reuse) an engine that knows this session's declared schemes.
     // An FD session's engine fixtures, built from its declaration (ui-backend stores them).
     const fixturesKey = (session as { fdFixturesKey?: unknown }).fdFixturesKey;
-    if (typeof fixturesKey === 'string' && fixturesKey) key.fixturesKey = fixturesKey;
+    if (typeof fixturesKey === 'string' && fixturesKey)
+        key.fixturesKey = fixturesKey;
     return key;
 }
 
