@@ -1,17 +1,24 @@
 import { randomUUID } from 'crypto';
 import { IQueueService } from '../../queue/IQueueService';
-import { GcrPull } from '../../types/cache-types';
+import { httpValidationError } from '../../errors/custom-errors';
+import { SessionCache } from '../../types/cache-types';
+import { Flow, FormConfigType, GcrPull } from '../../types/flow-types';
 import { fetchFlow } from '../../utils/flow-utils';
 import logger from '../../utils/logger';
 import { WorkbenchCacheServiceType } from '../cache/workbench-cache';
-import { actOnFlowService } from '../flows/process-flow';
+import {
+    actOnFlowService,
+    ActionUponFlowResponse,
+} from '../flows/process-flow';
 
 /**
  * On-demand pull (GCR test case S3): the seller app asks the GCR to pull its
  * catalogue by calling POST mgmt/api/v1/catalog/pull, signed like a Beckn call.
  * It is not a Beckn action: ONIX checks its signature against the registry, as
- * for any call, and proxies it here. A valid request starts the case's flow,
- * which sends the search.
+ * for any call, and proxies it here.
+ *
+ * The case is started on the page like any other flow. Starting it asks for the seller
+ * app's subscriber ID and then waits (beginPullCase); the pull sends the search.
  */
 
 /** A rejected pull request: the status and body the seller app gets back. */
@@ -56,19 +63,25 @@ export const readSigner = (header: string | undefined): PullSigner => {
 
 const CITY = /^(std:\d{2,5}|\*)$/;
 
+/** The cities asked for: one code or a list. Without any, the GCR pulls every city. */
+const pullCities = (body: unknown): unknown[] => {
+    const city = (body as { city?: unknown } | null)?.city ?? '*';
+    return Array.isArray(city) ? city : [city];
+};
+
 /** What is wrong with the body of a pull request for this domain, if anything. */
 export const pullBodyErrors = (body: unknown, domain: string): string[] => {
     const errors: string[] = [];
-    const { city, domain: bodyDomain } = (body ?? {}) as Record<
-        string,
-        unknown
-    >;
-    if (!Array.isArray(city) || city.length === 0) {
-        errors.push('city must be a non-empty array of city codes');
-    } else if (!city.every(c => typeof c === 'string' && CITY.test(c))) {
-        errors.push('every city must be a code like std:080');
+    const cities = pullCities(body);
+    if (
+        cities.length === 0 ||
+        !cities.every(c => typeof c === 'string' && CITY.test(c))
+    ) {
+        errors.push(
+            'city must be a code like std:080, a list of codes, or "*"'
+        );
     }
-    if (bodyDomain !== domain) {
+    if ((body as { domain?: unknown } | null)?.domain !== domain) {
         errors.push(`domain must be ${domain}`);
     }
     return errors;
@@ -125,6 +138,119 @@ export const flowStarter =
         );
     };
 
+export const isPullFlow = (flow: Flow) => flow.meta?.trigger === 'NP_PULL';
+
+const SUBSCRIBER_ID = '^[A-Za-z0-9._:-]+$';
+
+/** Asked for when the case is started, through the form every flow with inputs uses. */
+const subscriberIdInput = (current?: string): FormConfigType => [
+    {
+        name: 'SubscriberId',
+        type: 'SubscriberId',
+        schema: {
+            $schema: 'http://json-schema.org/draft-07/schema#',
+            type: 'object',
+            properties: {
+                subscriber_id: {
+                    type: 'string',
+                    title: 'Subscriber ID',
+                    description:
+                        "Your seller app's subscriber ID, the one it signs with, e.g. seller.example.com. It matches your pull request to this session.",
+                    pattern: SUBSCRIBER_ID,
+                    minLength: 1,
+                    ...(current ? { default: current } : {}),
+                },
+            },
+            required: ['subscriber_id'],
+            additionalProperties: true,
+        },
+    },
+];
+
+const withPull =
+    (flowId: string, pull: GcrPull | undefined) =>
+    (session: SessionCache): SessionCache => {
+        const flow = session.flowConfigs[flowId];
+        return {
+            ...session,
+            flowConfigs: {
+                ...session.flowConfigs,
+                [flowId]: { ...flow, meta: { ...flow.meta, pull } },
+            },
+        };
+    };
+
+export type PullCaseStart =
+    /** Answer the page with this: the case needs input, or now waits for the pull. */
+    | { waiting: true; response: ActionUponFlowResponse }
+    /** Start the flow now, with these inputs. */
+    | { waiting: false; inputs: unknown };
+
+/** Starts the pull case: asks for the subscriber ID, then waits for that app's pull. */
+export const beginPullCase = async (
+    workbenchCache: WorkbenchCacheServiceType,
+    params: {
+        sessionId: string;
+        session: SessionCache;
+        flow: Flow;
+        transactionId: string;
+        inputs: unknown;
+    }
+): Promise<PullCaseStart> => {
+    const { sessionId, session, flow, transactionId } = params;
+    const sessions = workbenchCache.NpSessionalCacheService();
+
+    // https://testing: the workbench plays the seller app too, so no app will send a pull
+    if (flow.meta?.gcr?.testing) {
+        await sessions.updateSession(
+            sessionId,
+            withPull(flow.id, {
+                receivedAt: new Date().toISOString(),
+                simulated: true,
+                signatureValid: false,
+                body: null,
+                errors: [],
+                flowId: flow.id,
+                transactionId,
+            })
+        );
+        return { waiting: false, inputs: { city_code: 'std:080' } };
+    }
+
+    const entered = (params.inputs as { subscriber_id?: unknown } | undefined)
+        ?.subscriber_id;
+    if (entered === undefined) {
+        return {
+            waiting: true,
+            response: {
+                success: true,
+                message: 'The subscriber ID of the seller app is needed',
+                inputs: subscriberIdInput(session.subscriberId),
+            },
+        };
+    }
+    const subscriberId = typeof entered === 'string' ? entered.trim() : '';
+    if (!new RegExp(SUBSCRIBER_ID).test(subscriberId)) {
+        throw new httpValidationError('Invalid inputs', [
+            'subscriber_id is not a valid subscriber ID',
+        ]);
+    }
+    await sessions.updateSession(sessionId, latest => ({
+        ...withPull(flow.id, undefined)(latest),
+        subscriberId,
+    }));
+    await sessions.saveGcrPullSessionId(
+        subscriberId,
+        session.domain,
+        session.version,
+        sessionId
+    );
+    return {
+        waiting: true,
+        response: { success: true, message: 'Waiting for the pull request' },
+    };
+};
+
 export const createGcrPullService = (
     workbenchCache: WorkbenchCacheServiceType,
     startFlow: StartFlow
@@ -136,15 +262,16 @@ export const createGcrPullService = (
         signature: PullSigner,
         body: unknown
     ) => {
-        const gcr = await sessions().getGcrState(sessionId);
-        const pullCase = gcr?.cases.find(c => c.trigger === 'NP_PULL');
-        if (!gcr || !pullCase) {
+        const session = await sessions().getSessionData(sessionId);
+        const pullCase = Object.values(session.flowConfigs).find(isPullFlow);
+        // Only while the case is the running flow, so that a pull cannot interrupt another
+        if (!pullCase || session.activeFlow !== pullCase.id) {
             throw new GcrPullError(
-                404,
-                'This session has no on-demand pull case'
+                409,
+                'The session is not waiting for a pull request. Start the "On-demand pull request" case on the workbench, then call again.',
+                'CASE_NOT_RUNNING'
             );
         }
-        const session = await sessions().getSessionData(sessionId);
 
         const errors = [
             ...(signature.error ? [signature.error] : []),
@@ -158,15 +285,16 @@ export const createGcrPullService = (
             signatureValid: !signature.error,
             body: body ?? null,
             errors,
-            ...(errors.length
-                ? {}
-                : { flowId: pullCase.flowId, transactionId }),
+            ...(errors.length ? {} : { flowId: pullCase.id, transactionId }),
         };
 
         // A rejected request, for its signer or its body, must not replace the
         // evidence of a pull that was accepted: S3 is evaluated on that one.
-        if (!(errors.length && gcr.pull?.transactionId)) {
-            await sessions().saveGcrState(sessionId, { ...gcr, pull });
+        if (!(errors.length && pullCase.meta?.pull?.transactionId)) {
+            await sessions().updateSession(
+                sessionId,
+                withPull(pullCase.id, pull)
+            );
         }
 
         if (errors.length) {
@@ -178,13 +306,10 @@ export const createGcrPullService = (
             );
         }
 
-        // Marked active before the flow starts: the API service writes the flow's
-        // transaction into the session once the search goes out.
-        await sessions().setActiveFlow(sessionId, pullCase.flowId);
         try {
-            const cities = (body as { city: string[] }).city;
-            await startFlow(sessionId, pullCase.flowId, transactionId, {
-                city_code: cities[0],
+            // One search proves the case, so only the first city is searched
+            await startFlow(sessionId, pullCase.id, transactionId, {
+                city_code: pullCities(body)[0],
             });
         } catch (e) {
             logger.error(
@@ -199,9 +324,14 @@ export const createGcrPullService = (
             );
         }
         logger.info('GCR pull request accepted', { sessionId, transactionId });
+        // The GCR's own reply, not a Beckn ACK
         return {
-            message: { ack: { status: 'ACK' } },
-            transaction_id: transactionId,
+            success: true,
+            message: 'Pull request accepted and queued',
+            pull_id: transactionId,
+            subscriber_id: signature.subscriberId,
+            queued_at: pull.receivedAt,
+            initiated_by: 'seller',
         };
     };
 
@@ -218,7 +348,7 @@ export const createGcrPullService = (
         }
         const domain = (input.body as { domain?: unknown } | null)?.domain;
         const sessionId =
-            typeof domain === 'string'
+            typeof domain === 'string' && input.version
                 ? await sessions().getGcrPullSessionId(
                       signer,
                       domain,
@@ -228,35 +358,14 @@ export const createGcrPullService = (
         if (!sessionId) {
             throw new GcrPullError(
                 404,
-                `No open GCR compliance session for seller app ${signer} and domain ${typeof domain === 'string' && domain ? domain : '(none)'}. Create one on the GCR Compliance page with this subscriber ID.`,
+                `No session is waiting for a pull request from seller app ${signer} and domain ${typeof domain === 'string' && domain ? domain : '(none)'}. Start the "On-demand pull request" case on the workbench with this subscriber ID.`,
                 'NO_GCR_SESSION'
             );
         }
         return acceptPull(sessionId, signature, input.body);
     };
 
-    /**
-     * Testing sessions have no seller app to call the pull URL, so the page
-     * asks for the request. It comes from the workbench itself, not through
-     * ONIX, so it names its signer directly and goes through the same checks.
-     */
-    const sendTestPull = async (sessionId: string, subscriberId: string) => {
-        const gcr = await sessions().getGcrState(sessionId);
-        if (!gcr?.testingPartner) {
-            throw new GcrPullError(
-                403,
-                'Only a testing session can send its own pull request'
-            );
-        }
-        const session = await sessions().getSessionData(sessionId);
-        return acceptPull(
-            sessionId,
-            { subscriberId, ukId: 'test-pull' },
-            { city: ['std:080'], domain: session.domain }
-        );
-    };
-
-    return { handlePull, sendTestPull };
+    return { handlePull };
 };
 
 export type GcrPullService = ReturnType<typeof createGcrPullService>;

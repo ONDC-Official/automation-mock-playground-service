@@ -49,7 +49,7 @@ describe('GCR flow configs', () => {
             'ONDC:RET10',
             '1.2.5',
             'GCR_S01_GENERIC_FULL_CATALOG',
-            'GCR_SELLER'
+            'GROCERY'
         );
 
         expect(mockedGet).toHaveBeenCalledWith(
@@ -67,11 +67,11 @@ describe('GCR flow configs', () => {
             'https://wb.example/api-service/ONDC:RET10/1.2.5/seller'
         );
         expect([...store.keys()]).toEqual([
-            'ONDC:GCR@ONDC:RET10::1.2.5::GCR_S01_GENERIC_FULL_CATALOG::GCR_SELLER',
+            'ONDC:GCR@ONDC:RET10::1.2.5::GCR_S01_GENERIC_FULL_CATALOG::GROCERY',
         ]);
     });
 
-    it('asks for the buyer role for GCR_BUYER and caches per retail domain', async () => {
+    it('asks for the buyer role for a buyer case and caches per retail domain', async () => {
         const { cache, store } = memoryCache();
         const configCache = newMockRunnerConfigCache(cache, cache);
 
@@ -79,20 +79,20 @@ describe('GCR flow configs', () => {
             'ONDC:RET10',
             '1.2.5',
             'GCR_B01_FULL_CATALOG_SEARCH',
-            'GCR_BUYER'
+            'GROCERY'
         );
         await configCache.getMockRunnerConfig(
             'ONDC:RET11',
             '1.2.5',
             'GCR_B01_FULL_CATALOG_SEARCH',
-            'GCR_BUYER'
+            'GROCERY'
         );
 
         expect(mockedGet.mock.calls[0][1].params.role).toBe('buyer');
         expect(store.size).toBe(2);
     });
 
-    it('leaves other use cases on the regular config endpoint', async () => {
+    it('leaves other flows on the regular config endpoint', async () => {
         const { cache } = memoryCache();
         const configCache = newMockRunnerConfigCache(cache, cache);
 

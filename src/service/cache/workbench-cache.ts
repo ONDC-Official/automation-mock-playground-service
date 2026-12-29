@@ -3,9 +3,7 @@ import jsonpath from 'jsonpath';
 import { z } from 'zod';
 import { ICacheService } from '../../cache/cache-interface';
 import {
-    GcrSessionCacheSchema,
-    GcrState,
-    GcrStateSchema,
+    SessionCache,
     SessionCacheSchema,
     SubscriberCache,
     SubscriberCacheSchema,
@@ -48,7 +46,7 @@ const createTransactionalCache = (cache: ICacheService) => {
     };
 };
 
-// How long the backend keeps a session and its GCR state.
+// How long the backend keeps a session.
 const SESSION_TTL_SECONDS = 3600 * 24 * 4;
 
 const createNpSessionalCache = (cache: ICacheService) => {
@@ -86,68 +84,57 @@ const createNpSessionalCache = (cache: ICacheService) => {
         );
     };
 
-    // GCR compliance sessions: the backend keeps their state under its own key,
-    // because the session itself is rewritten while flows run.
-    const getGcrSessionData = async (sessionID: string) => {
-        const data = await cache.get(
-            `GCR_SESSION_${sessionID}`,
-            GcrSessionCacheSchema
-        );
-        return data ?? undefined;
-    };
-
-    const getGcrState = async (sessionID: string) => {
-        const data = await cache.get(
-            `GCR_SESSION_${sessionID}`,
-            GcrStateSchema
-        );
-        return data ?? undefined;
-    };
-
-    const saveGcrState = async (sessionID: string, state: GcrState) => {
-        await cache.set(
-            `GCR_SESSION_${sessionID}`,
-            state,
-            GcrStateSchema,
-            SESSION_TTL_SECONDS
-        );
-    };
-
-    // The pull URL is the same for every seller app: the backend maps the
-    // signer, the domain and the version to the seller app's newest session. A
-    // pull without a version (or from before versions were keyed) falls back to
-    // the domain's newest session.
-    const getGcrPullSessionId = async (
-        subscriberId: string,
-        domain: string,
-        version?: string
+    /** Changes a session, from its latest stored state. */
+    const updateSession = async (
+        sessionID: string,
+        change: (session: SessionCache) => SessionCache
     ) => {
-        const base = `GCR_PULL_NP_${subscriberId.toLowerCase()}|${domain}`;
-        for (const key of version ? [`${base}|${version}`, base] : [base]) {
-            const sessionId = await cache.get(key, z.string());
-            if (sessionId) return sessionId;
-        }
-        return undefined;
-    };
-
-    // The flow the page shows as running (the backend sets it for its own starts).
-    const setActiveFlow = async (sessionID: string, flowId: string) => {
-        const sessionData = await getSessionData(sessionID);
         await cache.set(
             sessionID,
-            { ...sessionData, activeFlow: flowId },
+            change(await getSessionData(sessionID)),
             SessionCacheSchema,
             SESSION_TTL_SECONDS
         );
     };
 
+    // The on-demand pull URL is the same for every seller app, as on the real GCR, so a
+    // pull is matched to a session by its signer, its domain and the version it was sent
+    // to. The newest session that waits for one takes it.
+    const gcrPullKey = (
+        subscriberId: string,
+        domain: string,
+        version: string
+    ) => `GCR_PULL_NP_${subscriberId.toLowerCase()}|${domain}|${version}`;
+
+    const saveGcrPullSessionId = async (
+        subscriberId: string,
+        domain: string,
+        version: string,
+        sessionId: string
+    ) => {
+        await cache.set(
+            gcrPullKey(subscriberId, domain, version),
+            sessionId,
+            z.string(),
+            SESSION_TTL_SECONDS
+        );
+    };
+
+    const getGcrPullSessionId = async (
+        subscriberId: string,
+        domain: string,
+        version: string
+    ) =>
+        (await cache.get(
+            gcrPullKey(subscriberId, domain, version),
+            z.string()
+        )) ?? undefined;
+
     return {
         getSessionData,
-        getGcrSessionData,
-        getGcrState,
-        saveGcrState,
+        updateSession,
+        saveGcrPullSessionId,
         getGcrPullSessionId,
-        setActiveFlow,
         updateSessionWithFormSubmission,
     };
 };

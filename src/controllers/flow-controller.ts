@@ -22,6 +22,7 @@ import { computeSubscriber, fetchFlow } from '../utils/flow-utils';
 import { getFlowCompleteStatus } from '../service/flows/flow-mapper';
 import { actOnFlowService as processFlow } from '../service/flows/process-flow';
 
+import { beginPullCase, isPullFlow } from '../service/gcr/gcr-pull';
 import { validateOrThrow } from '../utils/validation';
 import {
     assertFlowContext,
@@ -123,6 +124,22 @@ export const flowControllers = (
 
             const flow = fetchFlow(sessionData, body.flow_id);
 
+            let inputs = body.inputs;
+            if (isPullFlow(flow) && sessionData.npType === 'BPP') {
+                const start = await beginPullCase(workbenchCache, {
+                    sessionId: body.session_id,
+                    session: sessionData,
+                    flow,
+                    transactionId,
+                    inputs,
+                });
+                if (start.waiting) {
+                    sendSuccess(res, start.response);
+                    return;
+                }
+                inputs = start.inputs;
+            }
+
             attachFlowContext(req, {
                 flow,
                 flowId: body.flow_id,
@@ -132,7 +149,7 @@ export const flowControllers = (
                 apiSessionCache: sessionData,
                 domain: sessionData.domain,
                 version: sessionData.version,
-                inputs: body.inputs,
+                inputs,
                 transactionData: {
                     latestAction: '',
                     latestTimestamp: '',
