@@ -33,13 +33,57 @@ export const SequenceStepSchema = z.object({
     manual: z.boolean().optional(),
 });
 
-export const FlowSchema = z.object({
-    id: z.string(),
-    title: z.string().optional(),
-    description: z.string().optional(),
-    sequence: z.array(SequenceStepSchema),
-    extraSequence: z.array(SequenceStepSchema).optional(),
+// What a GCR compliance case needs beyond a normal flow, set by the backend when it
+// adds the case to a session. It lives on the flow because the case runs in the same
+// session as the normal flows.
+export const GcrFlowDataSchema = z
+    .object({
+        role: z.string(),
+        testBuyerId: z.string(),
+        testBuyerUri: z.string().optional(),
+        // https://testing: the workbench plays the participant's app too
+        testing: z.boolean().optional(),
+        // where the domain's catalog_rejection carries its errors (from its deployed spec)
+        catalogRejectionErrors: z.enum(['message.errors', 'errors']).optional(),
+    })
+    .loose();
+
+// The on-demand pull request (case S3) a seller app sent, kept as evidence.
+export const GcrPullSchema = z.object({
+    receivedAt: z.string(),
+    subscriberId: z.string().optional(),
+    ukId: z.string().optional(),
+    signatureValid: z.boolean(),
+    // https://testing: the workbench started the case itself, no request was sent
+    simulated: z.boolean().optional(),
+    body: z.unknown(),
+    errors: z.array(z.string()),
+    // set when the request was accepted and started the case
+    flowId: z.string().optional(),
+    transactionId: z.string().optional(),
 });
+
+export const FlowMetaSchema = z
+    .object({
+        trigger: z.string().optional(),
+        gcr: GcrFlowDataSchema.optional(),
+        pull: GcrPullSchema.optional(),
+    })
+    .loose();
+
+// Loose: this service rewrites sessions, and the page needs the fields it does not
+// use itself (tags, for one).
+export const FlowSchema = z
+    .object({
+        id: z.string(),
+        title: z.string().optional(),
+        description: z.string().optional(),
+        sequence: z.array(SequenceStepSchema),
+        extraSequence: z.array(SequenceStepSchema).optional(),
+        // another build may use the name for something else: that must not fail a session
+        meta: FlowMetaSchema.optional().catch(undefined),
+    })
+    .loose();
 
 export const DomainSchema = z.object({
     name: z.string(),
@@ -53,6 +97,7 @@ export const FetchFlowsResponseSchema = z.object({
 export type FormFieldConfigType = z.infer<typeof FormFieldConfigTypeSchema>;
 export type FormConfigType = z.infer<typeof FormConfigTypeSchema>;
 export type SequenceStep = z.infer<typeof SequenceStepSchema>;
+export type GcrPull = z.infer<typeof GcrPullSchema>;
 export type Flow = z.infer<typeof FlowSchema>;
 export type Domain = z.infer<typeof DomainSchema>;
 export type FetchFlowsResponse = z.infer<typeof FetchFlowsResponseSchema>;

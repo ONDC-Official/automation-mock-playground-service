@@ -16,6 +16,5 @@ const gcrControllersInstance = gcrControllers(
 );
 
 gcrRouter.post('/pull', gcrControllersInstance.pullCatalog);
-gcrRouter.post('/test-pull', gcrControllersInstance.testPull);
 
 export default gcrRouter;

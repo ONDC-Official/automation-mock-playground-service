@@ -8,7 +8,7 @@ import {
     fetchGcrMockRunnerConfigFromService,
     fetchMockRunnerConfigFromService,
     GCR_BUILD_DOMAIN,
-    isGcrUsecase,
+    isGcrFlow,
 } from '../../utils/runner-utils';
 import logger from '../../utils/logger';
 import { isFdDomain } from '../../fd/constants';
@@ -124,7 +124,7 @@ export const newMockRunnerConfigCache = (
         usecaseId: string
     ) =>
         createKey(
-            isGcrUsecase(usecaseId) ? `${GCR_BUILD_DOMAIN}@${domain}` : domain,
+            isGcrFlow(flowId) ? `${GCR_BUILD_DOMAIN}@${domain}` : domain,
             version,
             flowId,
             usecaseId
@@ -197,11 +197,9 @@ export const newMockRunnerConfigCache = (
                     { key, domain, version, flowId, usecaseId }
                 );
                 try {
-                    if (isGcrUsecase(usecaseId)) {
-                        config = await fetchGcrMockRunnerConfigFromService(
-                            flowId,
-                            usecaseId
-                        );
+                    if (isGcrFlow(flowId)) {
+                        config =
+                            await fetchGcrMockRunnerConfigFromService(flowId);
                         // the flow runs on the participant's retail domain
                         config.meta.domain = domain;
                         config.meta.version = version;
@@ -315,7 +313,6 @@ export const newMockRunnerConfigCache = (
         });
         const runtimeKey = sessionRuntimeKey(flowId, usecaseId, sessionId);
         if (runtimeKey !== undefined) {
-
             if (mockRunnerInstances.has(runtimeKey)) {
                 logger.debug('getRunnerInstance: in-memory hit (playground)', {
                     runtimeKey,

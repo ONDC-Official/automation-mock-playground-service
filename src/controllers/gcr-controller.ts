@@ -35,23 +35,4 @@ export const gcrControllers = (pullService: GcrPullService) => ({
             sendPullError(req, res, error);
         }
     },
-
-    // Internal, called by the backend for a testing session.
-    testPull: async (req: Request, res: Response) => {
-        try {
-            const { session_id, subscriber_id } = req.body ?? {};
-            if (typeof session_id !== 'string' || !session_id) {
-                throw new GcrPullError(400, 'session_id is required');
-            }
-            const result = await pullService.sendTestPull(
-                session_id,
-                typeof subscriber_id === 'string' && subscriber_id
-                    ? subscriber_id
-                    : 'gcr-test-seller'
-            );
-            sendJson(res, 200, result);
-        } catch (error) {
-            sendPullError(req, res, error);
-        }
-    },
 });
