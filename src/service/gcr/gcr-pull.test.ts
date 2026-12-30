@@ -290,12 +290,39 @@ describe('GCR catalogue pull', () => {
         });
     });
 
-    it('answers 409 when the case cannot be started', async () => {
-        const { service, startFlow } = setup();
-        startFlow.mockRejectedValue(new Error('busy'));
-        await expect(
-            service.handlePull(request({ city: ['std:080'], domain: DOMAIN }))
-        ).rejects.toMatchObject({ status: 409, code: 'CASE_NOT_STARTED' });
+    it('answers 409 to a second pull, until the case is started again', async () => {
+        const { service, startFlow, pull, begin } = setup();
+        const body = { city: ['std:080'], domain: DOMAIN };
+        const accepted = await service.handlePull(request(body));
+
+        await expect(service.handlePull(request(body))).rejects.toMatchObject({
+            status: 409,
+            code: 'PULL_ALREADY_ACCEPTED',
+        });
+        expect(startFlow).toHaveBeenCalledTimes(1);
+        expect(pull().transactionId).toBe(accepted.pull_id);
+
+        await begin({ subscriber_id: SELLER });
+        const again = await service.handlePull(request(body));
+        expect(pull().transactionId).toBe(again.pull_id);
+    });
+
+    it('answers 409 when the case cannot be started, and accepts a retry', async () => {
+        const { service, startFlow, pull } = setup();
+        const body = { city: ['std:080'], domain: DOMAIN };
+        startFlow.mockRejectedValueOnce(new Error('busy'));
+        await expect(service.handlePull(request(body))).rejects.toMatchObject({
+            status: 409,
+            code: 'CASE_NOT_STARTED',
+        });
+        expect(pull().transactionId).toBeUndefined();
+        expect(pull().errors).toEqual(['the case could not be started']);
+
+        const accepted = await service.handlePull(request(body));
+        expect(pull()).toMatchObject({
+            transactionId: accepted.pull_id,
+            errors: [],
+        });
     });
 });
 

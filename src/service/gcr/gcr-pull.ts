@@ -277,6 +277,14 @@ export const createGcrPullService = (
             ...(signature.error ? [signature.error] : []),
             ...pullBodyErrors(body, session.domain),
         ];
+        // One pull runs the case: another would start it again and replace its evidence
+        if (!errors.length && pullCase.meta?.pull?.transactionId) {
+            throw new GcrPullError(
+                409,
+                'A pull request was already accepted for this case. To send another, clear the case on the workbench and start it again.',
+                'PULL_ALREADY_ACCEPTED'
+            );
+        }
         const transactionId = randomUUID();
         const pull: GcrPull = {
             receivedAt: new Date().toISOString(),
@@ -316,6 +324,16 @@ export const createGcrPullService = (
                 'GCR pull: could not start the flow',
                 { sessionId },
                 e
+            );
+            // Not an accepted pull: the seller app may call again
+            await sessions().updateSession(
+                sessionId,
+                withPull(pullCase.id, {
+                    ...pull,
+                    flowId: undefined,
+                    transactionId: undefined,
+                    errors: ['the case could not be started'],
+                })
             );
             throw new GcrPullError(
                 409,
