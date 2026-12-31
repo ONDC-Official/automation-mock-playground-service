@@ -126,6 +126,12 @@ export function createGeneratePayloadJobHandler(
                 txnMockData.bppUri = flowContext.subscriberUrl;
             }
 
+            // GCR compliance cases: test buyer ID etc. for the flow's generators
+            const gcr = flowContext.flow.meta?.gcr;
+            if (gcr) {
+                txnMockData.gcr = gcr;
+            }
+
             const finvuUrl = process.env.FINVU_AA_SERVICE_URL;
             if (finvuUrl) {
                 txnMockData.finvuUrl = finvuUrl;

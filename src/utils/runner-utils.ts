@@ -61,6 +61,33 @@ export async function fetchMockRunnerConfigFromService(
     }
 }
 
+// GCR compliance flows are not tied to a retail domain: they live in their own build and
+// run in a normal session next to the domain's flows, so the flow ID picks them:
+// GCR_S.. for seller apps, GCR_B.. for buyer apps.
+export const GCR_BUILD_DOMAIN = 'ONDC:GCR';
+
+export function isGcrFlow(flowId?: string): boolean {
+    return typeof flowId === 'string' && flowId.startsWith('GCR_');
+}
+
+export async function fetchGcrMockRunnerConfigFromService(flowId: string) {
+    const baseUrl = process.env.CONFIG_SERVICE_URL;
+    const role = flowId.startsWith('GCR_B') ? 'buyer' : 'seller';
+    try {
+        const data = await axios.get(baseUrl + `/gcr/mock/playground`, {
+            params: { role, flowId },
+        });
+        return data.data as MockRunnerConfig;
+    } catch (error) {
+        logger.error(
+            `Failed to fetch GCR mock runner config for ${flowId}`,
+            {},
+            error
+        );
+        throw error;
+    }
+}
+
 // export function createMockSubscriberID(mockType: 'BAP' | 'BPP') {
 //     let apiServiceUrl =
 //         process.env.API_SERVICE_URL ||

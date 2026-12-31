@@ -1526,3 +1526,39 @@ describe('flow-mapper', () => {
         });
     });
 });
+
+describe('two sends in a row by the app the workbench plays (GCR S7)', () => {
+    const sequence = [
+        makeStep({ key: 'search', type: 'search', owner: 'BAP' }),
+        makeStep({ key: 'on_search_invalid', type: 'on_search', owner: 'BPP' }),
+        makeStep({ key: 'on_search', type: 'on_search', owner: 'BPP' }),
+    ];
+    const history = [
+        apiHistory('search', 'm1', '2026-01-01T00:00:00.000Z'),
+        apiHistory('on_search', 'm1', '2026-01-01T00:00:01.000Z', {
+            ack: 'NACK',
+        }),
+    ];
+    const next = (flowId: string, subscriberType: 'BAP' | 'BPP') =>
+        getFlowCompleteStatus(
+            { ...makeTxn(history, subscriberType), flowId },
+            makeFlow(flowId, sequence),
+            'AVAILABLE',
+            {} as MockSessionCache
+        ).sequence.find(s => s.status !== 'COMPLETE');
+
+    it('has the page move the flow on, in GCR cases only', () => {
+        expect(next('GCR_S07_NACK_AND_RESEND', 'BAP')).toMatchObject({
+            actionId: 'on_search',
+            status: 'RESPONDING',
+            force_proceed: true,
+        });
+        expect(next('flow1', 'BAP')?.force_proceed).toBeUndefined();
+    });
+
+    it('waits for the app under test to send it', () => {
+        expect(next('GCR_S07_NACK_AND_RESEND', 'BPP')?.status).toBe(
+            'LISTENING'
+        );
+    });
+});

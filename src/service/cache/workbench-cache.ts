@@ -1,7 +1,9 @@
 import MockRunner from '@ondc/automation-mock-runner';
 import jsonpath from 'jsonpath';
+import { z } from 'zod';
 import { ICacheService } from '../../cache/cache-interface';
 import {
+    SessionCache,
     SessionCacheSchema,
     SubscriberCache,
     SubscriberCacheSchema,
@@ -44,6 +46,9 @@ const createTransactionalCache = (cache: ICacheService) => {
     };
 };
 
+// How long the backend keeps a session.
+const SESSION_TTL_SECONDS = 3600 * 24 * 4;
+
 const createNpSessionalCache = (cache: ICacheService) => {
     const getSessionData = async (sessionID: string) => {
         const data = await cache.get(sessionID, SessionCacheSchema);
@@ -79,8 +84,57 @@ const createNpSessionalCache = (cache: ICacheService) => {
         );
     };
 
+    /** Changes a session, from its latest stored state. */
+    const updateSession = async (
+        sessionID: string,
+        change: (session: SessionCache) => SessionCache
+    ) => {
+        await cache.set(
+            sessionID,
+            change(await getSessionData(sessionID)),
+            SessionCacheSchema,
+            SESSION_TTL_SECONDS
+        );
+    };
+
+    // The on-demand pull URL is the same for every seller app, as on the real GCR, so a
+    // pull is matched to a session by its signer, its domain and the version it was sent
+    // to. The newest session that waits for one takes it.
+    const gcrPullKey = (
+        subscriberId: string,
+        domain: string,
+        version: string
+    ) => `GCR_PULL_NP_${subscriberId.toLowerCase()}|${domain}|${version}`;
+
+    const saveGcrPullSessionId = async (
+        subscriberId: string,
+        domain: string,
+        version: string,
+        sessionId: string
+    ) => {
+        await cache.set(
+            gcrPullKey(subscriberId, domain, version),
+            sessionId,
+            z.string(),
+            SESSION_TTL_SECONDS
+        );
+    };
+
+    const getGcrPullSessionId = async (
+        subscriberId: string,
+        domain: string,
+        version: string
+    ) =>
+        (await cache.get(
+            gcrPullKey(subscriberId, domain, version),
+            z.string()
+        )) ?? undefined;
+
     return {
         getSessionData,
+        updateSession,
+        saveGcrPullSessionId,
+        getGcrPullSessionId,
         updateSessionWithFormSubmission,
     };
 };

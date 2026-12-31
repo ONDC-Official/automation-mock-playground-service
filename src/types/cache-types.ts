@@ -52,6 +52,7 @@ export const SessionCacheSchema = z
         subscriberUrl: z.string(),
         usecaseId: z.string(),
         env: z.enum(['STAGING', 'PRE-PRODUCTION', 'LOGGED-IN']),
+        activeFlow: z.string().nullish(),
         flowConfigs: z.record(z.string(), FlowSchema),
         formSubmissions: z
             .record(

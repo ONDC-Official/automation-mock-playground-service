@@ -6,6 +6,7 @@ import {
     MockStatusCode,
 } from '../../../types/mock-service-types';
 import { getReferenceData } from '../../../utils/flow-utils';
+import { isGcrFlow } from '../../../utils/runner-utils';
 import { buildPendingStep } from './pending-step';
 import { reduceApiDataList } from './reduce-history';
 import {
@@ -67,7 +68,9 @@ export class FlowMapBuilder {
     }
 
     build(): FlowMap {
-        const apiList = reduceApiDataList(this.transactionData.apiList).sort(
+        const apiList = reduceApiDataList(this.transactionData.apiList, {
+            keepRepeats: isGcrFlow(this.transactionData.flowId),
+        }).sort(
             (a, b) =>
                 new Date(a.timestamp).getTime() -
                 new Date(b.timestamp).getTime()
@@ -93,7 +96,7 @@ export class FlowMapBuilder {
 
         for (let i = this.cursor.value; i < this.flowSequence.length; i++) {
             const pendings = buildPendingStep({
-                step: this.flowSequence[i],
+                step: this.pendingStepAt(i),
                 index: i,
                 isImmediateNext: i === this.cursor.value,
                 subscriberType: this.subscriberType,
@@ -105,5 +108,22 @@ export class FlowMapBuilder {
         }
 
         return this.mappedFlow;
+    }
+
+    /**
+     * A step is normally sent when the other side's call before it arrives. In a GCR case one
+     * app can send twice in a row (S7: the corrected catalogue after a NACK), so when the
+     * workbench plays that app, the page has to move the flow on.
+     */
+    private pendingStepAt(index: number): SequenceStep {
+        const step = this.flowSequence[index];
+        const followsOwnStep =
+            index > 0 && this.flowSequence[index - 1].owner === step.owner;
+        // an unsolicited step already asks the page to send it
+        return followsOwnStep &&
+            !step.unsolicited &&
+            isGcrFlow(this.transactionData.flowId)
+            ? { ...step, force_proceed: true }
+            : step;
     }
 }

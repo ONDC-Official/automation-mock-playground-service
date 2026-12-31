@@ -1,7 +1,13 @@
 import { FormApiType, HistoryType } from '../../../types/cache-types';
 import { ApiHistory, ReducedApiData } from '../../../types/mapped-flow-types';
 
-export function reduceApiDataList(data: HistoryType[]): ApiHistory[] {
+// keepRepeats: keep every API call as its own entry instead of grouping calls
+// that share an action and message_id. GCR flows need it: a seller answers one
+// search with several on_search calls, each of which is its own step.
+export function reduceApiDataList(
+    data: HistoryType[],
+    options: { keepRepeats?: boolean } = {}
+): ApiHistory[] {
     const map = new Map<string, ApiHistory>();
 
     for (const vagueItem of data) {
@@ -21,7 +27,9 @@ export function reduceApiDataList(data: HistoryType[]): ApiHistory[] {
             }
         } else {
             const item = vagueItem;
-            const key = `${item.action}|${item.messageId}`;
+            const key = options.keepRepeats
+                ? `${item.action}|${item.messageId}|${item.payloadId}`
+                : `${item.action}|${item.messageId}`;
             if (!map.has(key)) {
                 map.set(key, {
                     entryType: 'API',
